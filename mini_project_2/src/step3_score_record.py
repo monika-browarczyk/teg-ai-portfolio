@@ -75,6 +75,70 @@ from helpers.gold import GoldQuestion
 from helpers.records import RunRecord
 
 
+def _normalize_text(text: str) -> str:
+    return " ".join(text.casefold().split())
+
+
+def _contains_phrase(text: str, phrase: str) -> bool:
+    phrase = _normalize_text(phrase)
+    if not phrase:
+        return False
+
+    prefix = r"(?<!\w)"
+    suffix = r"(?!\w)"
+    if phrase[0].isdigit():
+        prefix += r"(?<!\d[.,])(?<!\d )"
+    if phrase[-1].isdigit():
+        suffix += r"(?![.,]\d)(?! \d)"
+    return re.search(prefix + re.escape(phrase) + suffix, text) is not None
+
+
+def _fact_coverage(text: str, facts: list[list[str]]) -> float | None:
+    if not facts:
+        return None
+
+    normalized_text = _normalize_text(text)
+    matched_facts = sum(
+        any(_contains_phrase(normalized_text, variant) for variant in variants)
+        for variants in facts
+    )
+    return matched_facts / len(facts)
+
+
 def score_record(record: RunRecord, gold: GoldQuestion) -> dict:
-    # TODO: twój kod – zobacz CEL, WYNIK i WYMAGANIA na początku pliku
-    raise NotImplementedError("TODO: score_record")
+    context_text = "\n".join(item.text for item in record.context)
+    evidence_coverage = (
+        _fact_coverage(context_text, gold.evidence_facts) if gold.answerable else None
+    )
+    score = {
+        "outcome": "error",
+        "evidence_phrase_coverage": evidence_coverage,
+        "answer_coverage": None,
+        "citations_present": None,
+        "citations_valid": None,
+        "cites_relevant": None,
+        "refusal": None,
+    }
+    if record.error is not None or record.output is None:
+        return score
+
+    output = record.output
+    score["outcome"] = "answered" if output.answerable else "refused"
+    if not gold.answerable:
+        score["refusal"] = "missed" if output.answerable else "correct"
+    elif not output.answerable and evidence_coverage is not None:
+        score["refusal"] = (
+            "phrases_missing" if evidence_coverage < 1 else "phrases_present"
+        )
+    if not output.answerable:
+        return score
+
+    cited_ids = set(output.citations)
+    context_ids = {item.doc_id for item in record.context}
+    score.update(
+        answer_coverage=_fact_coverage(output.answer, gold.key_facts),
+        citations_present=bool(cited_ids),
+        citations_valid=bool(cited_ids) and cited_ids <= context_ids,
+        cites_relevant=bool(cited_ids.intersection(gold.relevant_docs)),
+    )
+    return score

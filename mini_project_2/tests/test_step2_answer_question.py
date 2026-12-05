@@ -1,3 +1,5 @@
+import pytest
+
 from helpers.records import Answer, RunRecord
 from mini_project_2.src.step2_answer_question import answer_question
 from mini_project_2.tests.conftest import TOY_CHUNKS, FakeStructuredLLM
@@ -45,3 +47,51 @@ def test_unknown_ids_are_not_repaired(toy_store, config):
     rec = answer_question(QUESTION, toy_store, llm, config)
     assert rec.output.citations == ["TST-0019", "XTST-001", "TST-001"], \
         f"normalizuj tylko dokładne formy id; pozostałe zostają bez zmian (i dalej są nieprawidłowe); jest {rec.output.citations}"
+
+
+@pytest.mark.parametrize(
+    "citation, expected",
+    [
+        (" [ tst-001 ] ", "TST-001"),
+        ("[tst-001#ctx003]", "TST-001"),
+        ("TST-001#003", "TST-001#003"),
+        ("TST-001#ctx03", "TST-001#CTX03"),
+        ("TST-001#ctx0000", "TST-001#CTX0000"),
+        ("[TST-001", "[TST-001"),
+        ("TST-001]", "TST-001]"),
+        ("prefix TST-001", "PREFIX TST-001"),
+    ],
+)
+def test_only_supported_citation_forms_are_normalised(
+    toy_store, config, citation, expected
+):
+    llm = FakeStructuredLLM(Answer(answer="CFO.", citations=[citation], answerable=True))
+
+    rec = answer_question(QUESTION, toy_store, llm, config)
+
+    assert rec.error is None
+    assert rec.output.citations == [expected]
+
+
+def test_a_dictionary_is_not_accepted_as_an_answer(toy_store, config):
+    llm = FakeStructuredLLM(
+        result={"answer": "CFO.", "citations": ["TST-001"], "answerable": True}
+    )
+
+    rec = answer_question(QUESTION, toy_store, llm, config)
+
+    assert rec.output is None
+    assert rec.error
+    assert rec.context
+
+
+def test_unsupported_structured_output_preserves_the_context(toy_store, config):
+    class UnsupportedStructuredLLM:
+        def with_structured_output(self, schema):
+            raise NotImplementedError("structured output niedostępny")
+
+    rec = answer_question(QUESTION, toy_store, UnsupportedStructuredLLM(), config)
+
+    assert rec.output is None
+    assert rec.error == "NotImplementedError: structured output niedostępny"
+    assert rec.context

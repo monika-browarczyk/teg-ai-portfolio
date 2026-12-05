@@ -15,7 +15,7 @@ permissions:
 
 jobs:
   environment:
-    name: Instalacja, składnia i Miniprojekt 1
+    name: Instalacja, składnia i Miniprojekty 1–2
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -26,12 +26,16 @@ jobs:
           enable-cache: true
       - run: uv sync --locked
       - run: uv run --no-sync python -m compileall -q helpers mini_project_1 mini_project_2 mini_project_3 mini_project_4 mini_project_5
-      - name: Wszystkie testy Miniprojektu 1
-        run: uv run --no-sync pytest -q mini_project_1/tests
+      - name: Testy Miniprojektów 1–2
+        run: uv run --no-sync pytest -q mini_project_1/tests mini_project_2/tests
       - name: Pipeline i sprawdzenia Miniprojektu 1
         env:
           PYTHONPATH: ${{ github.workspace }}
         run: uv run --no-sync python -m mini_project_1.src.check
+      - name: Porównanie wyszukiwania i sprawdzenia Miniprojektu 2
+        env:
+          PYTHONPATH: ${{ github.workspace }}
+        run: uv run --no-sync python -m mini_project_2.src.check
 
   exercises:
     name: Pełne testy ćwiczeń (na żądanie)

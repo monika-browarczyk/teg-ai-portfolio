@@ -3,9 +3,49 @@
 **Cel:** połączyć wyszukiwanie z generowaniem odpowiedzi zawierających odwołania do źródeł i ocenić działanie systemu na czterech poziomach.
 **Czas:** około 3 godzin. **Framework:** LangChain (narzędzia do podziału tekstu i odpowiedzi w ustalonym schemacie, ang. structured output), Pydantic oraz standardowy kod Pythona.
 
+## Stan implementacji w portfolio
+
+**Zaimplementowano wszystkie kroki (1–4).** Lokalna weryfikacja z **2026-12-05**: **52 testy zaliczone**, opcjonalny moduł testów DeepEval pominięty oraz **11/11 sprawdzeń `check.py`** zaliczonych. Miniprojekty 1–2 razem: **102 testy zaliczone** i 1 pominięcie modułu DeepEval. Testy korzystają z zależności zapisanych w `uv.lock` i Pythona 3.12.8.
+
+| Krok | Implementacja | Testy |
+|---|---|---|
+| 1 | Podział według nagłówków, prefiksy z tytułem i sekcją, zgodność z cache | 4/4 |
+| 2 | `Answer`, normalizacja cytowań i zapis kontekstu w `RunRecord` | 15/15 |
+| 3 | Pokrycie faktów i dowodów, cytowania, odmowy i błędy | 21/21 |
+| 4 | Sędzia LLM: poprawność i oparcie odpowiedzi w kontekście | 8/8 |
+| Gotowy program | Zapis przebiegów, błędy i obsługa opcjonalnego porównania | 4/4 |
+| **Łącznie** | | **52 zaliczone** |
+| Opcjonalne testy DeepEval | Moduł wymaga dodatku `deepeval` | Pominięty bez dodatku |
+
+Dodane testy obejmują m.in. nieprawidłowe identyfikatory źródeł, granice liczb, warianty faktów, zachowanie kontekstu przy błędzie i brak wywołania sędziego dla odmów. Pominięcie modułu DeepEval jest oczekiwane w podstawowej instalacji i nie oznacza nieudanego testu.
+
+Wyniki wykonanego porównania offline na 10 pytaniach z odpowiedzią w korpusie:
+
+| Metryka | Chunki Miniprojektu 1 | Chunki z tytułem i sekcją |
+|---|---|---|
+| Liczba chunków | 47 | 87 |
+| Hit@1 / hit@3 | 9/10 / 9/10 | 9/10 / 9/10 |
+| Komplet fraz dowodowych | 9/10 | 8/10 |
+| Średnia liczba tokenów promptu | 850,3 | 610,4 |
+
+Wyniki są zgodne z przebiegiem referencyjnym poniżej. Krótsze prompty nie oznaczają lepszego wyszukiwania: M03 nadal nie znajduje właściwej umowy po kodzie dostawcy, a M10 znajduje dokument bez sekcji zawierającej potrzebne dowody. Pokrycie fraz jest przybliżeniem, nie oceną poprawności semantycznej.
+
+**Rzeczywiste odpowiedzi LLM-a, jakość ocen sędziego, porównanie na żywo z DeepEval i zaliczenie Edux pozostają niepotwierdzone.** Testy modeli korzystają z atrap. Nie należy traktować referencyjnych wyników na żywo z dalszej części instrukcji jako wyników tego portfolio.
+
+Sprawdzenie z katalogu głównego repozytorium na macOS / Linux:
+
+```bash
+.venv/bin/python -m pytest -q mini_project_2/tests
+PYTHONPATH="$PWD" .venv/bin/python -m mini_project_2.src.check
+```
+
+Raport porównania powstaje lokalnie w `mini_project_2/output/retrieval_report.json`. Osobne wywołanie `.venv/bin/python -m mini_project_2.src.answer_questions`, po skonfigurowaniu modelu, wykonuje rzeczywiste generowanie i ocenę oraz zapisuje `answers.json` i `live_report.json` ze wspólnym `run_id`. Przy płatnym dostawcy jest rozliczane przez API. Folder `output/` jest wykluczony z Gita.
+
+Poniższa instrukcja kursowa opisuje wymagania, według których przygotowano implementację; przykłady referencyjne zachowano.
+
 ## Kryteria ukończenia
 
-- [ ] `uv run python mini_project_2/src/check.py` pokazuje **PASS** w każdym wierszu (klucz API nie jest potrzebny)
+- [x] `uv run python mini_project_2/src/check.py` pokazuje **PASS** w każdym wierszu (klucz API nie jest potrzebny)
 - [ ] `uv run python mini_project_2/src/answer_questions.py` wypisuje ewaluację twoich odpowiedzi (potrzebny twój LLM; z LLM-em referencyjnym około 2 centów)
 - [ ] [CONCEPTS.md](CONCEPTS.md) przeczytany, test z Miniprojektu 2 na platformie Edux zaliczony
 

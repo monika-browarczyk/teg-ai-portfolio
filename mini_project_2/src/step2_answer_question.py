@@ -61,7 +61,47 @@ from helpers.prompts import build_prompt
 from helpers.records import Answer, ContextItem, RunRecord
 from mini_project_1.src.step5_search import search
 
+_MAX_ERROR_LENGTH = 300
 
-def answer_question(question: str, vector_store: VectorStore, llm: BaseChatModel, config: Config) -> RunRecord:
-    # TODO: twój kod – zobacz CEL, WYNIK i WYMAGANIA na początku pliku
-    raise NotImplementedError("TODO: answer_question")
+
+def _normalize_citation(citation: str) -> str:
+    normalized = citation.strip().upper()
+    candidate = normalized
+    if candidate.startswith("[") and candidate.endswith("]"):
+        candidate = candidate[1:-1].strip()
+    match = re.fullmatch(r"([A-Z]+-\d{3})(?:#CTX\d{3})?", candidate)
+    return match.group(1) if match else normalized
+
+
+def answer_question(
+    question: str, vector_store: VectorStore, llm: BaseChatModel, config: Config
+) -> RunRecord:
+    chunks = [
+        chunk
+        for chunk, _ in search(vector_store, question, config.get("retrieval.top_k"))
+    ]
+    record = RunRecord(
+        question=question,
+        context=[
+            ContextItem(
+                doc_id=chunk.metadata["doc_id"],
+                chunk_id=chunk.metadata["chunk_id"],
+                text=chunk.page_content,
+            )
+            for chunk in chunks
+        ],
+    )
+    prompt = build_prompt(config.get("prompts.answer_system"), chunks, question)
+
+    try:
+        output = llm.with_structured_output(Answer).invoke(prompt)
+        if not isinstance(output, Answer):
+            raise ValueError("Model nie zwrócił odpowiedzi w schemacie Answer")
+        citations = list(
+            dict.fromkeys(_normalize_citation(citation) for citation in output.citations)
+        )
+        record.output = output.model_copy(update={"citations": citations})
+    except Exception as exc:
+        record.error = f"{type(exc).__name__}: {exc}"[:_MAX_ERROR_LENGTH]
+
+    return record

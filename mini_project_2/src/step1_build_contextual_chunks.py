@@ -39,11 +39,40 @@ NA KONIEC SPRAWDŹ KOD POLECENIEM
 """
 
 from langchain_core.documents import Document
-from langchain_text_splitters import MarkdownHeaderTextSplitter, RecursiveCharacterTextSplitter
+from langchain_text_splitters import (
+    MarkdownHeaderTextSplitter,
+    RecursiveCharacterTextSplitter,
+)
 
 from helpers.config import Config
 
 
-def build_contextual_chunks(documents: list[Document], config: Config) -> list[Document]:
-    # TODO: twój kod – zobacz CEL, WYNIK i WYMAGANIA na początku pliku
-    raise NotImplementedError("TODO: build_contextual_chunks")
+def build_contextual_chunks(
+    documents: list[Document], config: Config
+) -> list[Document]:
+    header_splitter = MarkdownHeaderTextSplitter(
+        [("#", "h1"), ("##", "h2")], strip_headers=False
+    )
+    text_splitter = RecursiveCharacterTextSplitter(
+        chunk_size=config.get("chunking.chunk_size"),
+        chunk_overlap=config.get("chunking.chunk_overlap"),
+        separators=config.get("chunking.separators"),
+    )
+    chunks: list[Document] = []
+
+    for document in documents:
+        sections = header_splitter.split_text(document.page_content)
+        document_chunks = text_splitter.split_documents(sections)
+        title = document.metadata["title"]
+        for index, chunk in enumerate(document_chunks):
+            section = chunk.metadata.get("h2", "")
+            prefix = f"{title} > {section}" if section else title
+            chunk.page_content = f"{prefix}\n\n{chunk.page_content}"
+            chunk.metadata = {
+                **document.metadata,
+                "section": section,
+                "chunk_id": f"{document.metadata['doc_id']}#ctx{index:03d}",
+            }
+        chunks.extend(document_chunks)
+
+    return chunks

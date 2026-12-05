@@ -1,3 +1,5 @@
+import pytest
+
 from mini_project_2.src.step3_score_record import score_record
 from mini_project_2.tests.conftest import gold, record
 
@@ -83,3 +85,65 @@ def test_alternative_evidence_paths():
 def test_unanswerable_questions_have_no_evidence_coverage():
     unanswerable = gold(answerable=False, relevant_docs=[], key_facts=[], evidence_facts=[])
     assert score_record(record("Brak tej informacji w dokumentach.", answerable=False), unanswerable)["evidence_phrase_coverage"] is None
+
+
+@pytest.mark.parametrize(
+    "fact, text, expected",
+    [
+        ("9", "19%", 0.0),
+        ("9", "9,5%", 0.0),
+        ("9", "9.5%", 0.0),
+        ("500", "500 000 PLN", 0.0),
+        ("500", "1 500 PLN", 0.0),
+        ("500 000 PLN", "Kwota: 500\u00a0000\tPLN.", 1.0),
+        ("500,000 PLN", "Kwota: 500,000 PLN.", 1.0),
+    ],
+)
+def test_number_boundaries_and_whitespace(fact, text, expected):
+    result = score_record(record(text), gold(key_facts=[[fact]]))
+
+    assert result["answer_coverage"] == expected
+
+
+def test_fact_alternatives_and_repetitions_count_once():
+    expected = gold(
+        key_facts=[["CFO", "dyrektor finansowy"], ["4%"], ["marża"]],
+        evidence_facts=[["CFO", "dyrektor finansowy"], ["zarząd"]],
+    )
+    result = score_record(
+        record("CFO, CFO i dyrektor finansowy; 4%.", context_text="Zgodę wydaje CFO."),
+        expected,
+    )
+
+    assert result["answer_coverage"] == pytest.approx(2 / 3)
+    assert result["evidence_phrase_coverage"] == 0.5
+
+
+def test_citation_validity_and_relevance_are_independent():
+    result = score_record(record("CFO.", ["TST-001", "TST-009"]), gold())
+
+    assert result["citations_present"] is True
+    assert result["citations_valid"] is False
+    assert result["cites_relevant"] is True
+
+
+def test_error_takes_priority_over_an_existing_answer():
+    result = score_record(record("CFO.", ["TST-001"], error="timeout"), gold())
+
+    assert result["outcome"] == "error"
+    assert result["evidence_phrase_coverage"] == 1.0
+    assert all(
+        value is None
+        for key, value in result.items()
+        if key not in {"outcome", "evidence_phrase_coverage"}
+    )
+
+
+def test_missing_fact_definitions_leave_coverage_unscored():
+    result = score_record(
+        record("CFO.", ["TST-001"]), gold(key_facts=[], evidence_facts=[])
+    )
+
+    assert result["outcome"] == "answered"
+    assert result["answer_coverage"] is None
+    assert result["evidence_phrase_coverage"] is None
