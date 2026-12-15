@@ -66,15 +66,48 @@ from langchain_core.messages import AnyMessage, HumanMessage, SystemMessage
 from helpers.config import Config
 from helpers.workflow import DiscountRequest, Turn
 
-FIELDS = ("discount_pct", "margin_after_pct", "clearance", "strategic_account", "competitor_offer", "customer", "product")
-FLAGS = ("clearance", "strategic_account", "competitor_offer")
+FIELDS = {
+    "discount_pct",
+    "margin_after_pct",
+    "clearance",
+    "strategic_account",
+    "competitor_offer",
+    "customer",
+    "product",
+}
 
 
-def understand_turn(history: list[AnyMessage], message: str, llm: BaseChatModel, config: Config) -> Turn:
-    # TODO: twój kod – zobacz CEL, WYNIK i WYMAGANIA na początku pliku
-    raise NotImplementedError("TODO: understand_turn")
+def understand_turn(
+    history: list[AnyMessage], message: str, llm: BaseChatModel, config: Config
+) -> Turn:
+    try:
+        messages = [
+            SystemMessage(config.get("prompts.understand_system")),
+            *history,
+            HumanMessage(message),
+        ]
+        result = llm.with_structured_output(Turn).invoke(messages)
+        if not isinstance(result, Turn):
+            raise ValueError("Model nie zwrócił interpretacji w schemacie Turn")
+        return result
+    except Exception:
+        return Turn(kind="error", request_action="none", standalone=message)
 
 
 def update_request(current: DiscountRequest | None, turn: Turn) -> DiscountRequest | None:
-    # TODO: twój kod – zobacz CEL, WYNIK i WYMAGANIA na początku pliku
-    raise NotImplementedError("TODO: update_request")
+    if turn.kind != "approval_request":
+        return current
+    if turn.request_action == "none":
+        raise ValueError("Czy to nowy wniosek, czy zmiana obecnego?")
+
+    values = turn.model_dump(include=FIELDS, exclude_none=True)
+    if turn.request_action == "new" or current is None:
+        return DiscountRequest(**values)
+
+    changes = {
+        field: value
+        for field, value in values.items()
+        if value != getattr(current, field)
+    }
+    revision = current.revision + (1 if changes else 0)
+    return current.model_copy(update={**changes, "revision": revision})

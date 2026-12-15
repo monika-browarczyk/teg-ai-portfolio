@@ -15,9 +15,11 @@ permissions:
 
 jobs:
   environment:
-    name: Instalacja, składnia i Miniprojekty 1–2
+    name: Instalacja, składnia i Miniprojekty 1–3
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    env:
+      PYTEST_DISABLE_PLUGIN_AUTOLOAD: '1'
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v7
@@ -26,8 +28,8 @@ jobs:
           enable-cache: true
       - run: uv sync --locked
       - run: uv run --no-sync python -m compileall -q helpers mini_project_1 mini_project_2 mini_project_3 mini_project_4 mini_project_5
-      - name: Testy Miniprojektów 1–2
-        run: uv run --no-sync pytest -q mini_project_1/tests mini_project_2/tests
+      - name: Testy Miniprojektów 1–3
+        run: uv run --no-sync pytest -q mini_project_1/tests mini_project_2/tests mini_project_3/tests
       - name: Pipeline i sprawdzenia Miniprojektu 1
         env:
           PYTHONPATH: ${{ github.workspace }}
@@ -36,6 +38,10 @@ jobs:
         env:
           PYTHONPATH: ${{ github.workspace }}
         run: uv run --no-sync python -m mini_project_2.src.check
+      - name: Workflow i sprawdzenia Miniprojektu 3
+        env:
+          PYTHONPATH: ${{ github.workspace }}
+        run: uv run --no-sync python -m mini_project_3.src.check
 
   exercises:
     name: Pełne testy ćwiczeń (na żądanie)

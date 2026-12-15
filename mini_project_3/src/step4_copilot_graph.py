@@ -66,10 +66,129 @@ from langgraph.types import interrupt
 
 from helpers.text_pl import number
 from helpers.workflow import CopilotDeps, CopilotState
-from mini_project_3.src.step1_required_approvers import required_approvers  # jeśli któryś węzeł musi zdecydować ponownie
 from mini_project_3.src.step3_conversation_graph import conversation_nodes
 
 
+def _finish(text: str, *, status: str, **updates) -> dict:
+    return {"messages": [AIMessage(text)], "status": status, **updates}
+
+
+def _valid_margin(value: object) -> bool:
+    return (
+        isinstance(value, (int, float))
+        and not isinstance(value, bool)
+        and -100 <= value <= 100
+        and math.isfinite(value)
+    )
+
+
 def build_copilot_graph(deps: CopilotDeps, checkpointer):
-    # TODO: twój kod – zobacz CEL, WYNIK i WYMAGANIA na początku pliku
-    raise NotImplementedError("TODO: build_copilot_graph")
+    def clarify(state: CopilotState) -> dict:
+        answer = interrupt(
+            {
+                "type": "clarification",
+                "field": "margin_after_pct",
+                "question": "Podaj marżę po rabacie od -100% do 100% albo anuluj wniosek.",
+            }
+        )
+        if isinstance(answer, str) and answer == "cancel":
+            return _finish("Wniosek anulowany.", status="cancelled")
+        if not _valid_margin(answer):
+            return {"status": "pending_clarification"}
+
+        return {
+            "request": state["request"].model_copy(
+                update={"margin_after_pct": float(answer)}
+            ),
+            "messages": [HumanMessage(f"Marża po rabacie: {number(answer)}%")],
+            "status": "pending_approval",
+        }
+
+    def approve(state: CopilotState) -> dict:
+        request = state["request"]
+        roles = state["decision"].approvers
+        approvals = state.get("approvals", {})
+        role = next(
+            (role for role in roles if approvals.get(role) != "approved"), None
+        )
+        if role is None:
+            return _finish("Już zatwierdzone.", status="approved")
+
+        answer = interrupt(
+            {
+                "type": "approval",
+                "role": role,
+                "revision": request.revision,
+                "approvers": roles,
+                "request": request.model_dump(),
+            }
+        )
+        if not isinstance(answer, str) or answer not in {
+            "approved", "rejected", "cancel"
+        }:
+            return {"status": "pending_approval"}
+        if answer == "cancel":
+            return _finish("Wniosek anulowany.", status="cancelled")
+
+        approvals = {**approvals, role: answer}
+        if answer == "rejected":
+            return _finish(
+                f"Wniosek odrzucony przez: {role}.",
+                status="rejected",
+                approvals=approvals,
+            )
+        if all(approvals.get(role) == "approved" for role in roles):
+            return _finish(
+                "Wniosek zatwierdzony przez wszystkie wymagane role.",
+                status="approved",
+                approvals=approvals,
+            )
+        return {"approvals": approvals, "status": "pending_approval"}
+
+    graph = StateGraph(CopilotState)
+    nodes = {**conversation_nodes(deps), "clarify": clarify, "approve": approve}
+    for name, node in nodes.items():
+        graph.add_node(name, node)
+
+    graph.add_edge(START, "understand")
+    graph.add_conditional_edges(
+        "understand",
+        lambda state: state["turn"].kind,
+        {
+            "document_question": "answer_documents",
+            "policy_question": "answer_policy",
+            "approval_request": "update_request",
+            "other": "other",
+            "error": "error",
+        },
+    )
+    for name in ("update_request", "clarify"):
+        graph.add_conditional_edges(
+            name,
+            lambda state: state["status"],
+            {
+                "error": END,
+                "cancelled": END,
+                "pending_clarification": "clarify",
+                "pending_approval": "decide",
+            },
+        )
+    graph.add_conditional_edges(
+        "decide",
+        lambda state: "error" if state["status"] == "error" else "approve",
+        {"error": END, "approve": "approve"},
+    )
+    graph.add_conditional_edges(
+        "approve",
+        lambda state: state["status"],
+        {
+            "pending_approval": "approve",
+            "approved": END,
+            "rejected": END,
+            "cancelled": END,
+        },
+    )
+    for name in ("answer_documents", "answer_policy", "other", "error"):
+        graph.add_edge(name, END)
+
+    return graph.compile(checkpointer=checkpointer)

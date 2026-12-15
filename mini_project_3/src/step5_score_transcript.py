@@ -45,7 +45,72 @@ NA KONIEC SPRAWDŹ KOD POLECENIEM
     uv run pytest mini_project_3/tests/test_step5_score_transcript.py -v
 """
 
+from decimal import Decimal
+
+_NUMERIC_TOLERANCE = Decimal("0.01")
+_DIMENSIONS = {
+    "route": "kind",
+    "fields": "fields",
+    "request": "request",
+    "approvers": "approvers",
+    "pauses": "pauses",
+    "status": "status",
+}
+
+
+def _equal(actual: object, expected: object) -> bool:
+    if isinstance(actual, bool) or isinstance(expected, bool):
+        return actual is expected
+    if isinstance(actual, (int, float)) and isinstance(expected, (int, float)):
+        actual_number = Decimal(str(actual))
+        expected_number = Decimal(str(expected))
+        return (
+            actual_number.is_finite()
+            and expected_number.is_finite()
+            and abs(actual_number - expected_number) < _NUMERIC_TOLERANCE
+        )
+    return actual == expected
+
+
+def _matches_fields(actual: object, expected: dict) -> bool:
+    return isinstance(actual, dict) and all(
+        field in actual and _equal(actual[field], value)
+        for field, value in expected.items()
+    )
+
 
 def score_transcript(turns: list[dict], gold: list[dict]) -> dict:
-    # TODO: twój kod – zobacz CEL, WYNIK i WYMAGANIA na początku pliku
-    raise NotImplementedError("TODO: score_transcript")
+    if len(turns) != len(gold):
+        raise ValueError("Liczba tur transkryptu musi być równa liczbie wzorców")
+
+    scores = {dimension: [0, 0] for dimension in _DIMENSIONS}
+    details = []
+    errors = 0
+    for entry, reference in zip(turns, gold):
+        interpreted = entry.get("turn")
+        actual = {
+            "route": (interpreted or {}).get("kind"),
+            "fields": interpreted,
+            "request": entry.get("request"),
+            "approvers": entry.get("approvers"),
+            "pauses": entry.get("pauses"),
+            "status": entry.get("status"),
+        }
+        wrong = []
+        for dimension, key in _DIMENSIONS.items():
+            if key not in reference:
+                continue
+            correct = (
+                _matches_fields(actual[dimension], reference[key])
+                if dimension in {"fields", "request"}
+                else actual[dimension] == reference[key]
+            )
+            scores[dimension][0] += int(correct)
+            scores[dimension][1] += 1
+            if not correct:
+                wrong.append(dimension)
+
+        errors += int(actual["route"] == "error" or actual["status"] == "error")
+        details.append({"user": entry.get("user", ""), "wrong": wrong})
+
+    return {**scores, "errors": errors, "details": details}

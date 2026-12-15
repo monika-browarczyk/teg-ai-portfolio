@@ -1,3 +1,9 @@
+import math
+
+import pytest
+from langchain_core.messages import HumanMessage
+from langgraph.types import Command
+
 from helpers.workflow import CopilotDeps, run_turn, new_checkpointer
 
 from mini_project_3.src.step4_copilot_graph import build_copilot_graph
@@ -12,6 +18,11 @@ def graph_with(config, turns):
 def answers(*values):
     it = iter(values)
     return lambda payload: next(it)
+
+
+def resume_pause(graph, cfg, output, answer):
+    pause = output["__interrupt__"][0]
+    return graph.invoke(Command(resume={pause.id: answer}), cfg)
 
 
 def test_clarification_then_role_by_role_approval(config):
@@ -123,3 +134,211 @@ def test_the_clarification_answer_is_in_the_next_prompt(config):
     human_lines = [m.content for m in llm.prompts[-1] if m.type == "human"]
     assert any("7,37" in line for line in human_lines[:-1]), \
         "odpowiedź z doprecyzowania musi trafić do rozmowy jako wiadomość menedżera, żeby następne zrozumienie wiadomości ją widziało"
+
+
+@pytest.mark.parametrize(
+    "invalid",
+    [None, "7", True, False, math.nan, math.inf, -math.inf, -101, 101, 2**63 - 1, [], {}],
+    ids=[
+        "null", "text", "true", "false", "nan", "inf", "negative-inf",
+        "too-low", "too-high", "large-integer", "list", "dict",
+    ],
+)
+def test_invalid_margin_repeats_clarification_without_changing_request(invalid, config):
+    graph, llm = graph_with(
+        config, [turn(kind="approval_request", request_action="new", discount_pct=8)]
+    )
+    cfg = {"configurable": {"thread_id": "t"}}
+    output = graph.invoke({"messages": [HumanMessage("Prześlij rabat 8%.")]}, cfg)
+    output = resume_pause(graph, cfg, output, invalid)
+    assert output["__interrupt__"][0].value["type"] == "clarification"
+    assert output["request"].margin_after_pct is None
+    assert output["request"].revision == 1
+    assert output["decision"] is None
+    assert len(output["messages"]) == 1
+
+    output = resume_pause(graph, cfg, output, 10)
+    assert output["__interrupt__"][0].value["role"] == "Regionalny kierownik sprzedaży"
+    output = resume_pause(graph, cfg, output, "approved")
+    assert output["status"] == "approved"
+    assert output["request"].margin_after_pct == 10
+    assert output["request"].revision == 1
+    assert llm.calls == {"Turn": 1, "Answer": 0}
+
+
+@pytest.mark.parametrize("margin", [-100, 0, 100, 7.37])
+def test_valid_margin_preserves_revision_and_is_added_to_history(margin, config):
+    graph, llm = graph_with(
+        config, [turn(kind="approval_request", request_action="new", discount_pct=8)]
+    )
+    transcript = run_turn(
+        graph,
+        "t",
+        "Prześlij rabat 8%.",
+        lambda payload: margin if payload["type"] == "clarification" else "approved",
+    )
+    assert_fully_approved(transcript)
+    assert transcript["request"]["margin_after_pct"] == margin
+    assert transcript["request"]["revision"] == 1
+    state = graph.get_state({"configurable": {"thread_id": "t"}}).values
+    human_lines = [m.content for m in state["messages"] if m.type == "human"]
+    assert len(human_lines) == 2
+    assert human_lines[1].startswith("Marża po rabacie: ")
+    assert llm.calls == {"Turn": 1, "Answer": 0}
+
+
+@pytest.mark.parametrize("invalid", ["może", None, True, {}, [], "approved "])
+def test_invalid_approval_repeats_the_same_role_without_losing_progress(invalid, config):
+    graph, llm = graph_with(
+        config,
+        [
+            turn(
+                kind="approval_request",
+                request_action="new",
+                discount_pct=22,
+                margin_after_pct=10,
+            )
+        ],
+    )
+    cfg = {"configurable": {"thread_id": "t"}}
+    output = graph.invoke({"messages": [HumanMessage("Prześlij rabat 22%.")]}, cfg)
+    output = resume_pause(graph, cfg, output, "approved")
+    assert output["__interrupt__"][0].value["role"] == "CFO"
+    output = resume_pause(graph, cfg, output, invalid)
+    assert output["__interrupt__"][0].value["role"] == "CFO"
+    assert output["approvals"] == {"CEO": "approved"}
+    assert output["status"] == "pending_approval"
+
+    output = resume_pause(graph, cfg, output, "approved")
+    assert output["status"] == "approved"
+    assert output["approvals"] == {"CEO": "approved", "CFO": "approved"}
+    assert llm.calls == {"Turn": 1, "Answer": 0}
+
+
+def test_new_identical_request_starts_a_new_approval_cycle(config):
+    fields = dict(
+        kind="approval_request",
+        request_action="new",
+        discount_pct=14,
+        margin_after_pct=10,
+    )
+    graph, _ = graph_with(config, [turn(**fields), turn(**fields)])
+    run_turn(graph, "t", "Prześlij rabat 14%, marża 10%.", answers("approved"))
+    again = run_turn(graph, "t", "Nowy wniosek z tymi samymi warunkami.", answers("approved"))
+    assert again["pauses"] == [["approval", "Dyrektor handlowy"]]
+    assert again["request"]["revision"] == 1
+    assert_fully_approved(again)
+
+
+def test_pause_payload_and_history_describe_the_current_request(config):
+    graph, llm = graph_with(
+        config,
+        [
+            turn(
+                kind="approval_request",
+                request_action="new",
+                discount_pct=22,
+                strategic_account=True,
+                customer="Klient A",
+                product="woda",
+            )
+        ],
+    )
+    cfg = {"configurable": {"thread_id": "t"}}
+    output = graph.invoke({"messages": [HumanMessage("Prześlij rabat 22%.")]}, cfg)
+    payload = output["__interrupt__"][0].value
+    assert payload["type"] == "clarification"
+    assert payload["field"] == "margin_after_pct"
+    assert payload["question"]
+    assert output["decision"] is None
+
+    output = resume_pause(graph, cfg, output, 7.37)
+    payload = output["__interrupt__"][0].value
+    assert payload == {
+        "type": "approval",
+        "role": "Dyrektor handlowy",
+        "revision": 1,
+        "approvers": ["Dyrektor handlowy", "CFO"],
+        "request": output["request"].model_dump(),
+    }
+    assert payload["request"]["customer"] == "Klient A"
+    assert payload["request"]["product"] == "woda"
+    assert payload["request"]["margin_after_pct"] == 7.37
+    output = resume_pause(graph, cfg, output, "approved")
+    assert output["__interrupt__"][0].value["role"] == "CFO"
+    assert output["approvals"] == {"Dyrektor handlowy": "approved"}
+    output = resume_pause(graph, cfg, output, "approved")
+    assert output["status"] == "approved"
+    assert [m.content for m in output["messages"] if m.type == "human"] == [
+        "Prześlij rabat 22%.", "Marża po rabacie: 7,37%"
+    ]
+    assert llm.calls == {"Turn": 1, "Answer": 0}
+
+
+@pytest.mark.parametrize(
+    "kind, status",
+    [
+        ("document_question", "answered"),
+        ("policy_question", "answered"),
+        ("other", "answered"),
+        ("error", "error"),
+    ],
+)
+def test_nonapproval_routes_finish_without_interrupts(kind, status, config, toy_store):
+    llm = ReplayLLM([turn(kind=kind, discount_pct=22)])
+    graph = build_copilot_graph(
+        CopilotDeps(
+            llm=llm,
+            store=toy_store if kind == "document_question" else NoStore(),
+            config=config,
+        ),
+        new_checkpointer(),
+    )
+    transcript = run_turn(graph, "t", "Wiadomość testowa.", answers())
+    assert transcript["pauses"] == []
+    assert transcript["status"] == status
+    assert transcript["request"] is None
+    assert llm.calls["Turn"] == 1
+    assert llm.calls["Answer"] == (1 if kind == "document_question" else 0)
+
+
+@pytest.mark.parametrize("action, discount", [("none", 22), ("new", 101)])
+def test_invalid_request_finishes_before_any_pause(action, discount, config):
+    graph, _ = graph_with(
+        config,
+        [
+            turn(
+                kind="approval_request",
+                request_action=action,
+                discount_pct=discount,
+                margin_after_pct=10,
+            )
+        ],
+    )
+    transcript = run_turn(graph, "t", "Prześlij wniosek.", answers())
+    assert transcript["pauses"] == []
+    assert transcript["status"] == "error"
+    assert transcript["request"] is None
+    assert transcript["reply"]
+
+
+def test_one_paused_thread_does_not_block_another_conversation(config):
+    graph, llm = graph_with(
+        config,
+        [
+            turn(kind="approval_request", request_action="new", discount_pct=8),
+            turn(kind="policy_question", discount_pct=22),
+        ],
+    )
+    cfg = {"configurable": {"thread_id": "manager-a"}}
+    output = graph.invoke({"messages": [HumanMessage("Prześlij rabat 8%.")]}, cfg)
+    other = run_turn(graph, "manager-b", "Kto zatwierdza 22%?", answers())
+    assert other["status"] == "answered"
+    assert other["request"] is None
+    assert graph.get_state(cfg).values["request"].margin_after_pct is None
+
+    output = resume_pause(graph, cfg, output, 10)
+    output = resume_pause(graph, cfg, output, "approved")
+    assert output["status"] == "approved"
+    assert output["request"].discount_pct == 8
+    assert llm.calls == {"Turn": 2, "Answer": 0}

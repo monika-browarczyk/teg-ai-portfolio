@@ -2,19 +2,23 @@
 
 Repozytorium do rozwijania własnych rozwiązań z przedmiotu **Technologie Generatywne** i dokumentowania postępów w portfolio.
 
-**Źródło materiałów:** [wodecki/TEG_PL_Project_2026](https://github.com/wodecki/TEG_PL_Project_2026), autor repozytorium źródłowego: Andrzej Wodecki. Materiały kursowe, dane, testy i szkielety zadań pochodzą z tego repozytorium. Implementacje ukończonych kroków znajdują się w folderach `mini_project_1/src/` oraz `mini_project_2/src/`. Oryginalna instrukcja kursowa znajduje się poniżej.
+**Źródło materiałów:** [wodecki/TEG_PL_Project_2026](https://github.com/wodecki/TEG_PL_Project_2026), autor repozytorium źródłowego: Andrzej Wodecki. Materiały kursowe, dane, testy i szkielety zadań pochodzą z tego repozytorium. Implementacje ukończonych kroków znajdują się w folderach `mini_project_1/src/`, `mini_project_2/src/` oraz `mini_project_3/src/`. Oryginalna instrukcja kursowa znajduje się poniżej.
 
 ## Aktualny stan
 
-**Kod Miniprojektów 1 i 2 jest ukończony i sprawdzony lokalnie.** Łącznie przechodzą 102 testy; opcjonalny moduł testów DeepEval jest pominięty bez tego dodatku. Programy `check.py` zaliczają odpowiednio 14/14 i 11/11 sprawdzeń. Rzeczywiste wywołania LLM-a pozostają do weryfikacji. Miniprojekty 3–5 nadal zawierają niezaimplementowane funkcje, więc pełny zestaw testów całego repozytorium nie jest jeszcze zaliczony.
+**Kod Miniprojektów 1–3 jest ukończony i sprawdzony lokalnie.** Łącznie przechodzi 285 testów; opcjonalny moduł testów DeepEval jest pominięty bez tego dodatku. Programy `check.py` zaliczają odpowiednio 14/14, 11/11 i 8/8 sprawdzeń. Rzeczywiste wywołania LLM-a pozostają do weryfikacji. Miniprojekty 4–5 nadal zawierają niezaimplementowane funkcje, więc pełny zestaw testów całego repozytorium nie jest jeszcze zaliczony.
 
 | Projekt | Zakres | Stan |
 |---|---|---|
 | [1](mini_project_1/README.md) | Dokumenty, tokeny, embeddingi i wyszukiwanie semantyczne | Kod ukończony; 50/50 testów; rzeczywisty LLM do sprawdzenia |
 | [2](mini_project_2/README.md) | RAG i ewaluacja odpowiedzi | Kod ukończony; 52 testy zaliczone; rzeczywisty LLM do sprawdzenia |
-| [3](mini_project_3/README.md) | Grafy, rozmowa i akceptacja decyzji | Do realizacji |
+| [3](mini_project_3/README.md) | Grafy, rozmowa i akceptacja decyzji | Kod ukończony; 183 testy zaliczone; rzeczywisty LLM do sprawdzenia |
 | [4](mini_project_4/README.md) | Agent z narzędziami | Do realizacji |
 | [5](mini_project_5/README.md) | MCP i asystent | Do realizacji |
+
+## Quiz do nauki
+
+Otwórz [interaktywny quiz RAG](quiz/index.html) w przeglądarce. Zawiera 180 pytań z 12 tematów RAG na trzech poziomach: podstawowym, średnim i zaawansowanym (po 60 pytań na poziom). Obejmuje przygotowanie danych, chunking, embeddingi, indeksowanie, wyszukiwanie, reranking, generowanie, ewaluację, bezpieczeństwo i utrzymanie produkcyjne. Możesz wybrać poziom, temat, długość sesji oraz tryb nauki lub egzaminu. Quiz zapisuje postęp lokalnie i pozwala powtórzyć błędne pytania. Działa bez serwera, API i płatnego modelu; odnośniki do zewnętrznych źródeł wymagają internetu. Jest materiałem do ćwiczeń, nie oficjalnym testem Edux.
 
 ## Miniprojekt 1 — implementacja i wyniki
 
@@ -66,6 +70,31 @@ Testy odpowiedzi i sędziego używają atrap. Potwierdzają schematy, zapis kont
 
 Raport porównania powstaje lokalnie w `mini_project_2/output/retrieval_report.json`. Przebieg na żywo zapisuje osobno `answers.json` i `live_report.json` ze wspólnym `run_id`. Folder `output/` pozostaje wykluczony z Gita. Szczegóły i polecenia: [Miniprojekt 2](mini_project_2/README.md).
 
+## Miniprojekt 3 — implementacja i wyniki
+
+Zaimplementowano wszystkie pięć kroków: deterministyczną politykę rabatową, interpretację wiadomości w schemacie `Turn`, aktualizację i wersjonowanie wniosku, graf rozmowy w LangGraph, doprecyzowanie marży oraz akceptację kolejno przez wymagane role. Graf wykorzystuje `interrupt()` i `Command(resume=...)`, zachowuje stan osobnych wątków i nie powtarza wywołania LLM-a przy wznowieniu pauzy. Zmiana warunków oraz ponowienie po odrzuceniu lub anulowaniu rozpoczynają nowy cykl zgód; niezmieniony, w pełni zatwierdzony wniosek kończy się bez nowych pauz.
+
+Ocena transkryptu porównuje osobno kierowanie, pola interpretacji, końcowy wniosek, wymagane role, pauzy i status z ręcznie przygotowanym wzorcem. Błędne tury pozostają w mianownikach, kolejność ról i pauz ma znaczenie, a tolerancja liczb jest ściśle mniejsza niż 0,01.
+
+Weryfikacja lokalna: **2026-12-15**, Python 3.12.8 i zależności projektu.
+
+| Sprawdzenie | Wynik |
+|---|---|
+| Krok 1 — polityka rabatowa | **42 testy zaliczone** |
+| Krok 2 — interpretacja i aktualizacja wniosku | **21 testów zaliczonych** |
+| Krok 3 — graf rozmowy | **24 testy zaliczone** |
+| Krok 4 — doprecyzowanie i akceptacja | **43 testy zaliczone** |
+| Krok 5 — ocena transkryptu | **33 testy zaliczone** |
+| Gotowe testy integracji, polskiego wejścia i dialogów | **20 testów zaliczonych** |
+| Wszystkie testy `mini_project_3/tests` | **183 zaliczone** |
+| Łączne testy Miniprojektów 1–3 | **285 zaliczonych**, 1 pominięcie modułu DeepEval |
+| Program `mini_project_3/src/check.py` | **8/8 zaliczonych sprawdzeń** |
+| Odtworzenie dialogów wzorcowych | **8 dialogów, 13 tur; wszystkie etapy zgodne ze wzorcem, 0 błędów** |
+
+Testy używają atrap LLM-a, kursowego cache embeddingów i symulowanych odpowiedzi człowieka. Odtworzenie potwierdza logikę workflow i polityki przy idealnej interpretacji wiadomości; nie mierzy jakości rzeczywistego modelu. Nie wykonano przebiegu `run_dialogues.py` z prawdziwym dostawcą ani weryfikacji zaliczenia Edux. Role zatwierdzających są odgrywane w symulacji.
+
+Gotowy program `run_dialogues.py` zapisuje przebieg na żywo i ocenę do `mini_project_3/output/dialogues.json`. Folder `output/` pozostaje wykluczony z Gita. Szczegóły: [Miniprojekt 3](mini_project_3/README.md).
+
 ## Uruchomienie na macOS / Linux
 
 Wymagane: Git, Python 3 do instalacji narzędzi i dostęp do internetu podczas pierwszej instalacji. Projekt korzysta z **Pythona 3.12**, którego `uv` dobierze lub pobierze automatycznie.
@@ -74,11 +103,12 @@ Wymagane: Git, Python 3 do instalacji narzędzi i dostęp do internetu podczas p
 sh scripts/setup.sh
 PYTHONPATH="$PWD" .venv/bin/python -m mini_project_1.src.check
 PYTHONPATH="$PWD" .venv/bin/python -m mini_project_2.src.check
+PYTHONPATH="$PWD" .venv/bin/python -m mini_project_3.src.check
 ```
 
 Skrypt instaluje zależności z `uv.lock`, tworzy `.venv` i pusty plik konfiguracyjny `.env` na podstawie przykładu, jeżeli plik jeszcze nie istnieje. Przy braku `uv` instaluje je lokalnie w `.tools/`. Ponowne uruchomienie zachowuje istniejący `.env`.
 
-Programy `check.py` uruchamiają testy kroków i weryfikują raporty pipeline'ów. Instrukcje i szczegółowe wyniki: [Miniprojekt 1](mini_project_1/README.md), [Miniprojekt 2](mini_project_2/README.md). Możesz aktywować środowisko poleceniem `source .venv/bin/activate`, a następnie używać `python` zamiast `.venv/bin/python`.
+Programy `check.py` uruchamiają testy kroków i weryfikują pipeline'y oraz dialogi. Instrukcje i szczegółowe wyniki: [Miniprojekt 1](mini_project_1/README.md), [Miniprojekt 2](mini_project_2/README.md), [Miniprojekt 3](mini_project_3/README.md). Możesz aktywować środowisko poleceniem `source .venv/bin/activate`, a następnie używać `python` zamiast `.venv/bin/python`.
 
 Klucz API wpisz wyłącznie do lokalnego `.env`, gdy dojdziesz do wywołań modelu. Testy jednostkowe działają bez klucza. `.env`, środowisko i lokalne narzędzia są wykluczone z Gita.
 
@@ -94,11 +124,17 @@ Klucz API wpisz wyłącznie do lokalnego `.env`, gdy dojdziesz do wywołań mode
 # Pipeline i 14 sprawdzeń, bez prawdziwego wywołania LLM-a:
 PYTHONPATH="$PWD" .venv/bin/python -m mini_project_1.src.check
 
-# Testy Miniprojektów 1–2: 102 zaliczone, opcjonalny moduł DeepEval pominięty:
-.venv/bin/python -m pytest -q mini_project_1/tests mini_project_2/tests
+# Testy Miniprojektów 1–3: 285 zaliczonych, opcjonalny moduł DeepEval pominięty:
+PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 .venv/bin/python -m pytest -q mini_project_1/tests mini_project_2/tests mini_project_3/tests
 
 # Porównanie wyszukiwania i 11 sprawdzeń Miniprojektu 2, bez LLM-a:
 PYTHONPATH="$PWD" .venv/bin/python -m mini_project_2.src.check
+
+# Testy Miniprojektu 3: 183 zaliczone:
+PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 .venv/bin/python -m pytest -q mini_project_3/tests
+
+# Workflow i 8 sprawdzeń Miniprojektu 3, z dialogami odtwarzanymi bez LLM-a:
+PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 PYTHONPATH="$PWD" .venv/bin/python -m mini_project_3.src.check
 
 # Wszystkie testy — wynik zależy od postępu w pięciu miniprojektach:
 .venv/bin/python -m pytest -q
@@ -111,7 +147,9 @@ git commit -m "Implement document loading for mini project 1"
 git push origin main
 ```
 
-GitHub Actions automatycznie sprawdza instalację środowiska, składnię Pythona, testy Miniprojektów 1–2 oraz oba programy `check.py` i ich raporty. Opcjonalny moduł testów DeepEval jest pomijany bez dodatku. Testy nie wywołują prawdziwego LLM-a. Zielony wynik nie potwierdza ukończenia miniprojektów 3–5 ani połączenia z dostawcą modelu. Pełne testy całego repozytorium można dodatkowo uruchomić ręcznie w zakładce Actions → Sprawdzenie środowiska → Run workflow → zaznaczając `Uruchom pełne testy ćwiczeń`.
+GitHub Actions automatycznie sprawdza instalację środowiska, składnię Pythona, testy Miniprojektów 1–3 oraz wszystkie trzy programy `check.py`. Opcjonalny moduł testów DeepEval jest pomijany bez dodatku. Testy nie wywołują prawdziwego LLM-a. Zielony wynik nie potwierdza ukończenia Miniprojektów 4–5 ani połączenia z dostawcą modelu. Pełne testy całego repozytorium można dodatkowo uruchomić ręcznie w zakładce Actions → Sprawdzenie środowiska → Run workflow → zaznaczając `Uruchom pełne testy ćwiczeń`.
+
+Polecenia z `PYTEST_DISABLE_PLUGIN_AUTOLOAD=1` oraz automatyczne sprawdzanie ukończonych projektów wyłączają zewnętrzne wtyczki pytest, które nie są potrzebne w tych testach. Ustawienie ogranicza opóźnienia importowania zależności i nie zmienia konfiguracji LLM-a.
 
 Do portfolio warto po każdym ukończonym miniprojekcie dopisać: własny zakres prac, sposób uruchomienia, wynik testów i przykład działania. Repozytorium źródłowe nie zawiera pliku licencji; ten projekt nie nadaje nowej licencji materiałom autora.
 

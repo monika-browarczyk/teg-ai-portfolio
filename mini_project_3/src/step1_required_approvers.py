@@ -53,13 +53,78 @@ NA KONIEC SPRAWDŹ KOD POLECENIEM
 import math
 
 from helpers.config import Config
-from helpers.text_pl import number          # gotowa funkcja: 5.01 -> "5,01" (tylko w tekście dla ludzi)
+from helpers.text_pl import number
 from helpers.workflow import Decision, DiscountRequest
 
-EXCEPTION_NAMES = {"clearance": "wyprzedaż końcówek", "strategic_account": "klient strategiczny",
-                   "competitor_offer": "oferta konkurencji"}
+EXCEPTION_NAMES = {
+    "clearance": "wyprzedaż końcówek",
+    "strategic_account": "klient strategiczny",
+    "competitor_offer": "oferta konkurencji",
+}
+
+
+def _validate_percentage(value: float | None, field: str, minimum: float) -> None:
+    if value is None or not math.isfinite(value) or not minimum <= value <= 100:
+        raise ValueError(
+            f"{field} musi być skończoną liczbą z zakresu {number(minimum)}–100"
+        )
 
 
 def required_approvers(request: DiscountRequest, config: Config) -> Decision:
-    # TODO: twój kod – zobacz CEL, WYNIK i WYMAGANIA na początku pliku
-    raise NotImplementedError("TODO: required_approvers")
+    discount = request.discount_pct
+    margin = request.margin_after_pct
+    _validate_percentage(discount, "discount_pct", 0)
+    if margin is not None:
+        _validate_percentage(margin, "margin_after_pct", -100)
+
+    policy = config.get("policy")
+    bands = policy["bands"]
+    base_level, base_band = next(
+        (level, band)
+        for level, band in enumerate(bands)
+        if discount <= band["up_to"]
+    )
+    role_levels = {
+        role: level for level, band in enumerate(bands) for role in band["roles"]
+    }
+    choices = [(base_level, None, base_band)]
+    for name, exception in policy["exceptions"].items():
+        if getattr(request, name) and discount <= exception["cap"]:
+            level = max(role_levels[role] for role in exception["roles"])
+            choices.append((level, name, exception))
+
+    _, exception_name, selected_rule = min(choices, key=lambda choice: choice[0])
+    approvers = list(selected_rule["roles"])
+    reasons = [
+        f"rabat {number(discount)}% mieści się w przedziale do "
+        f"{number(base_band['up_to'])}%; zatwierdza: "
+        f"{', '.join(base_band['roles'])} (tabela POL-001)"
+    ]
+    if exception_name is not None:
+        reasons.append(
+            f"{EXCEPTION_NAMES[exception_name]} pozwala na rabat do "
+            f"{number(selected_rule['cap'])}%; zatwierdza: "
+            f"{', '.join(approvers)} (wyjątek POL-001)"
+        )
+
+    if margin is None:
+        reasons.append("brak margin_after_pct; minimalna marża nie została sprawdzona")
+    elif margin < policy["margin_floor"]:
+        if request.clearance:
+            reasons.append("wyprzedaż końcówek jest zwolniona z minimalnej marży (POL-001)")
+        else:
+            floor_role = policy["floor_role"]
+            if floor_role not in approvers:
+                approvers.append(floor_role)
+            reasons.append(
+                f"marża {number(margin)}% jest niższa od minimalnej "
+                f"({number(policy['margin_floor'])}%); wymagana zgoda: "
+                f"{floor_role} (minimalna marża, POL-001)"
+            )
+
+    return Decision(
+        approvers=approvers,
+        reasons=reasons,
+        margin_checked=margin is not None,
+        version=policy["version"],
+    )

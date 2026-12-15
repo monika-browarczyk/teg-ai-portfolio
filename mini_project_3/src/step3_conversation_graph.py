@@ -74,17 +74,136 @@ NA KONIEC SPRAWDŹ KOD POLECENIEM
 from langchain_core.messages import AIMessage
 from langgraph.graph import END, START, StateGraph
 
-from helpers.workflow import CopilotDeps, CopilotState, DiscountRequest, new_checkpointer
+from helpers.workflow import CopilotDeps, CopilotState, Decision, DiscountRequest
 from mini_project_2.src.step2_answer_question import answer_question
 from mini_project_3.src.step1_required_approvers import required_approvers
-from mini_project_3.src.step2_understand_turn import update_request, understand_turn
+from mini_project_3.src.step2_understand_turn import FIELDS, understand_turn, update_request
+
+
+def _reply(text: str, *, status: str = "answered", **updates) -> dict:
+    return {"messages": [AIMessage(text)], "status": status, **updates}
+
+
+def _validation_error(error: ValueError) -> dict:
+    return _reply(str(error), status="error", error=str(error))
+
+
+def _decision_text(decision: Decision) -> str:
+    return "\n".join(
+        [f"Wymagane zgody: {', '.join(decision.approvers)}.", *decision.reasons]
+    )
 
 
 def conversation_nodes(deps: CopilotDeps) -> dict:
-    # TODO: twój kod – zobacz CEL, WYNIK i WYMAGANIA na początku pliku
-    raise NotImplementedError("TODO: conversation_nodes")
+    def understand(state: CopilotState) -> dict:
+        messages = state["messages"]
+        interpreted = understand_turn(
+            messages[:-1], messages[-1].content, deps.llm, deps.config
+        )
+        return {"turn": interpreted, "decision": None, "record": None, "error": None}
+
+    def answer_documents(state: CopilotState) -> dict:
+        failure = "Nie udało się odpowiedzieć na pytanie o dokumenty. Spróbuj ponownie."
+        try:
+            record = answer_question(
+                state["turn"].standalone, deps.store, deps.llm, deps.config
+            )
+        except Exception as exc:
+            return _reply(failure, status="error", error=str(exc))
+
+        if record.error or record.output is None:
+            return _reply(
+                failure,
+                status="error",
+                error=record.error or "Model nie zwrócił odpowiedzi",
+                record=record.model_dump(),
+            )
+        return _reply(record.output.answer, record=record.model_dump())
+
+    def answer_policy(state: CopilotState) -> dict:
+        request = DiscountRequest(
+            **state["turn"].model_dump(include=FIELDS, exclude_none=True)
+        )
+        if request.discount_pct is None:
+            return _reply("Jaki rabat mam sprawdzić? Podaj jego wysokość w procentach.")
+        try:
+            decision = required_approvers(request, deps.config)
+        except ValueError as exc:
+            return _validation_error(exc)
+        return _reply(_decision_text(decision), decision=decision)
+
+    def update(state: CopilotState) -> dict:
+        current = state.get("request")
+        try:
+            request = update_request(current, state["turn"])
+            decision = required_approvers(request, deps.config)
+        except ValueError as exc:
+            return _validation_error(exc)
+
+        approvals = state.get("approvals", {})
+        unchanged = state["turn"].request_action != "new" and request == current
+        fully_approved = all(
+            approvals.get(role) == "approved" for role in decision.approvers
+        )
+        needs_margin = request.margin_after_pct is None and not request.clearance
+        return {
+            "request": request,
+            "approvals": approvals if unchanged and fully_approved else {},
+            "status": "pending_clarification" if needs_margin else "pending_approval",
+        }
+
+    def decide(state: CopilotState) -> dict:
+        try:
+            decision = required_approvers(state["request"], deps.config)
+        except ValueError as exc:
+            return _validation_error(exc)
+        return _reply(
+            _decision_text(decision), status=state["status"], decision=decision
+        )
+
+    def other(state: CopilotState) -> dict:
+        return _reply("W czym mogę pomóc w sprawie dokumentów lub rabatów?")
+
+    def error(state: CopilotState) -> dict:
+        message = "Nie udało się zrozumieć wiadomości. Przeformułuj ją."
+        return _reply(message, status="error", error=message)
+
+    return {
+        "understand": understand,
+        "answer_documents": answer_documents,
+        "answer_policy": answer_policy,
+        "update_request": update,
+        "decide": decide,
+        "other": other,
+        "error": error,
+    }
 
 
 def build_conversation_graph(deps: CopilotDeps, checkpointer):
-    # TODO: twój kod – zobacz CEL, WYNIK i WYMAGANIA na początku pliku
-    raise NotImplementedError("TODO: build_conversation_graph")
+    nodes = conversation_nodes(deps)
+    graph = StateGraph(CopilotState)
+    for name, node in nodes.items():
+        graph.add_node(name, node)
+
+    graph.add_edge(START, "understand")
+    graph.add_conditional_edges(
+        "understand",
+        lambda state: state["turn"].kind,
+        {
+            "document_question": "answer_documents",
+            "policy_question": "answer_policy",
+            "approval_request": "update_request",
+            "other": "other",
+            "error": "error",
+        },
+    )
+    graph.add_conditional_edges(
+        "update_request",
+        lambda state: "error" if state["status"] == "error" else "decide",
+        {"error": END, "decide": "decide"},
+    )
+    for name in nodes:
+        if name not in {"understand", "update_request"}:
+            graph.add_edge(name, END)
+
+    return graph.compile(checkpointer=checkpointer)
